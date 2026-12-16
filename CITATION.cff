@@ -1,7 +1,7 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite the paper."
 title: "dh-fault-score: a physically informed changepoint score for fault prioritisation in district heating"
-version: 0.1.0
+version: 0.2.0
 license: MIT
 doi: "10.5281/zenodo.24175348"
 repository-code: "https://github.com/everval/dh-fault-score"

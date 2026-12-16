@@ -134,7 +134,8 @@ result.scores["flow"]         # per-day scores over the whole window
 
 # Rank several windows (tier 1 by P_h, then tier 2 by S_h).
 results = {case: score_window(w) for case, w in data.groupby("case")}
-rank_windows(results)
+rank_windows(results)                    # proximity weight with the paper's 7 days
+rank_windows(results, time_scale=None)   # unweighted product, as in version 0.1.0
 ```
 
 The score does not depend on BEAST. Any detector that returns changepoint
@@ -193,7 +194,7 @@ first.
 | `src/dhfault/score.py` | the decision score of one channel, for changepoints from any detector |
 | `src/dhfault/beast.py` | BEAST (Rbeast, `season="none"`, seed 18) as in the paper |
 | `src/dhfault/window.py` | `score_window`: detection, scores and dates for one window |
-| `src/dhfault/ranking.py` | `rank_windows`: the two-tier ranking |
+| `src/dhfault/ranking.py` | `rank_windows`: the two-tier ranking; `joint_evidence`: the proximity-weighted joint evidence |
 | `score_windows.py` | the command-line script: scores and ranks the windows of a CSV, writes `results/` |
 | `generate_data.py` | the synthetic data |
 | `tests/` | checks that the package reproduces the paper's analysis code (`tests/reference_scoring.py`, an unchanged copy) exactly, on the synthetic data and on random series; run with `pytest` after `pip install -e ".[test]"` |
@@ -213,9 +214,28 @@ $$
 where $p$ is the posterior probability, $Z$ the standardised deviation, $J$ the jump
 size and $C$ the local consistency. The sign is negative (unfavourable) for a
 fall in $\Delta T$ or a rise in flow. Windows with unfavourable evidence in both
-channels form the first tier, ranked by the product of that evidence, $P_h$. All
-others follow, ranked by the sum of the channel scores, $S_h$. See the paper for
-the full definitions.
+channels form the first tier, ranked by the joint evidence
+
+$$
+P_h = \sum_i \sum_j |d_i|\,|d'_j|\, \exp\!\left(-\frac{|t_i - t'_j|}{\lambda}\right),
+$$
+
+where $d_i$ and $d'_j$ are the unfavourable contributions of ΔT and flow on days
+$t_i$ and $t'_j$, and $\lambda = 7$ days. Every pair of unfavourable changes
+counts, and the more so the closer in time its two changes are: a fall in ΔT
+and a rise in flow caused by the same fault appear together, whereas a spring
+fall in ΔT and an autumn rise in flow need not be related. All others follow,
+ranked by the sum of the channel scores, $S_h$. See the paper for the full
+definitions.
+
+## Changes
+
+- **0.2.0**: the joint evidence weights each pair of unfavourable ΔT and flow
+  changes by their proximity in time, $\exp(-|t_i - t'_j| / 7)$, as in the
+  revised paper. `rank_windows(..., time_scale=None)` gives the unweighted
+  product of version 0.1.0. New function `joint_evidence`. The decision score
+  of each changepoint is unchanged.
+- **0.1.0**: first release.
 
 ## Citation
 

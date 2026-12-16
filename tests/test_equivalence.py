@@ -1,6 +1,7 @@
 """
 The package must reproduce the paper's analysis code (tests/reference_scoring.py,
-an unchanged copy of BEAST-Paper/analysis/scoring.py) exactly.
+an unchanged copy of BEAST-Paper/analysis/scoring.py, including the
+proximity-weighted joint evidence) exactly.
 """
 
 import itertools
@@ -11,7 +12,7 @@ import pandas as pd
 import pytest
 
 import reference_scoring as ref
-from dhfault import UNFAVOURABLE, decision_scores, detect_beast, rank_windows, score_window
+from dhfault import UNFAVOURABLE, decision_scores, detect_beast, joint_evidence, rank_windows, score_window
 
 DATA = Path(__file__).resolve().parents[1] / "data" / "synthetic_windows.csv"
 
@@ -97,17 +98,56 @@ def test_no_probabilities_means_p_equals_one():
         assert np.array_equal(package(window, col, cps, None), reference(window, col, cps, np.ones(len(cps))))
 
 
-def test_ranking_matches_reference():
+def test_paper_time_scale():
+    assert ref.H_PROX == 7
+
+
+@pytest.mark.parametrize("time_scale", [7, None, 3, 30])
+def test_ranking_matches_reference(time_scale):
     rng = np.random.default_rng(3)
     scores = {}
     for w in range(60):
         scores[f"w{w}"] = {c: np.where(rng.random(150) < 0.02, rng.normal(0, 3, 150), 0.0) for c in ["delta_t", "flow"]}
-    expected = ref.case_scores(scores, scores).sort_values("key", kind="stable")
-    got = rank_windows(scores)
+    expected = ref.case_scores(scores, scores, h=time_scale).sort_values("key", kind="stable")
+    got = rank_windows(scores, time_scale=time_scale)
     assert list(got.window) == list(expected.index)
     assert np.array_equal(got.tier.to_numpy(), expected.tier.to_numpy())
     assert np.allclose(got.joint_evidence, np.abs(expected.joint))
     assert np.allclose(got.summed_score, expected["sum"])
+
+
+def test_default_ranking_is_the_papers():
+    rng = np.random.default_rng(5)
+    scores = {f"w{w}": {c: np.where(rng.random(150) < 0.03, rng.normal(0, 3, 150), 0.0) for c in ["delta_t", "flow"]}
+              for w in range(40)}
+    expected = ref.case_scores(scores, scores).sort_values("key", kind="stable")
+    assert list(rank_windows(scores).window) == list(expected.index)
+
+
+def test_joint_evidence_weights():
+    a, b = np.zeros(60), np.zeros(60)
+    a[10], b[10] = -2.0, -3.0
+    assert joint_evidence(a, b) == pytest.approx(6.0)                    # same day: weight 1
+    b[10], b[17] = 0.0, -3.0
+    assert joint_evidence(a, b) == pytest.approx(6.0 * np.exp(-1))       # a week apart
+    assert joint_evidence(a, b, time_scale=None) == pytest.approx(6.0)   # unweighted product
+    b[17] = 3.0
+    assert joint_evidence(a, b) == 0.0                                   # no unfavourable flow change
+    with pytest.raises(ValueError):
+        joint_evidence(a, b, time_scale=0)
+    with pytest.raises(ValueError):
+        joint_evidence(a, b[:-1])
+
+
+def test_proximity_reorders_tier_1():
+    """Two windows with the same unweighted evidence: the one whose changes coincide ranks first."""
+    near, far = {c: np.zeros(150) for c in ["delta_t", "flow"]}, {c: np.zeros(150) for c in ["delta_t", "flow"]}
+    near["delta_t"][100], near["flow"][101] = -2.0, -2.0
+    far["delta_t"][40], far["flow"][130] = -2.0, -2.0
+    scores = {"far": far, "near": near}
+    assert list(rank_windows(scores).window) == ["near", "far"]
+    assert list(rank_windows(scores, time_scale=None).window) == ["far", "near"]   # tie keeps input order
+    assert set(rank_windows(scores).tier) == {1}
 
 
 def test_score_window_on_synthetic_data():

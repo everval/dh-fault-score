@@ -24,10 +24,10 @@ with, and J also took a +/-1-day sum that, through a wrong index, only
 applied to change points in the first five days after the baseline. Neither
 changed the paper's conclusions (AP 0.771 -> 0.772).
 
-Ranking rule (`case_scores`). With N_c the sum of the unfavourable
-(negative) contributions of channel c,
+Ranking rule (`case_scores`). With d_i and d_j the unfavourable (negative)
+contributions of delta_t and flow, at days t_i and t_j,
 
-    joint  P_h = -|N_dT| * |N_flow|,
+    joint  P_h = -sum_i sum_j |d_i| |d_j| exp(-|t_i - t_j| / H_PROX),
     sum    S_h = total delta_t score + total flow score.
 
 Cases with unfavourable evidence in both delta_t and flow (P_h < 0, tier 1)
@@ -36,7 +36,11 @@ evidence of a fault. The product is motivated by the load factor
 (flow * delta_t): utilities regard a rise in flow together with a fall in
 delta_t as insufficient cooling, but in the product of the measurements the
 two changes cancel. Multiplying the unfavourable evidence instead makes them
-reinforce each other.
+reinforce each other. The proximity weight makes a pair count more the closer
+in time its two changes are, so that changes months apart, such as a spring
+fall in delta_t and an autumn rise in flow, count little. Without it
+(h=None), P_h = -|N_dT| * |N_flow| with N_c the sum of channel c's
+unfavourable contributions, the rule of the first submission.
 """
 
 import numpy as np
@@ -46,6 +50,7 @@ P_CH = 0.99      # BEAST posterior threshold q
 BASELINE = 30    # days at the start of each window used only as reference
 W2 = 2           # half-width (days) of the snapping and consistency window
 SCORE_COLUMNS = ["delta_t", "flow"]   # channels of the paper's ranking
+H_PROX = 7       # time scale (days) of the proximity weight in the joint evidence
 
 # Load-factor sign rules, compared in 06_alternatives.py:
 #   up / down    - an increase / a decrease is unfavourable,
@@ -180,7 +185,23 @@ def decision_scores(data_full, cps, probs_all, col, direction="up", scale="raw",
     return decision_rule
 
 
-def case_scores(detections, uids, columns=SCORE_COLUMNS):
+def joint_evidence(a, b, h=H_PROX):
+    """
+    Proximity-weighted product of the unfavourable evidence of two channels.
+
+    a, b : per-day decision scores of the two channels (same length).
+    h    : time scale in days of the weight exp(-|t_i - t_j| / h);
+           None = no weight, |N_a| * |N_b|.
+    Returns a value <= 0 (0 when a channel has no unfavourable contribution).
+    """
+    i, j = np.flatnonzero(a < 0), np.flatnonzero(b < 0)
+    if not len(i) or not len(j):
+        return 0.0
+    w = 1.0 if h is None else np.exp(-np.abs(i[:, None] - j[None, :]) / h)
+    return -float((a[i][:, None] * b[j][None, :] * w).sum())
+
+
+def case_scores(detections, uids, columns=SCORE_COLUMNS, h=H_PROX):
     """
     Sum, joint score, tier and ranking key per case.
 
@@ -191,6 +212,9 @@ def case_scores(detections, uids, columns=SCORE_COLUMNS):
     uids : iterable
     columns : list of two str
         The channels to combine (the paper: delta_t and flow).
+    h : float or None
+        Time scale (days) of the proximity weight in the joint evidence;
+        None = no weight (the rule of the first submission).
 
     Returns
     -------
@@ -203,9 +227,9 @@ def case_scores(detections, uids, columns=SCORE_COLUMNS):
     """
     uids = list(uids)
     total = {c: np.array([detections[u][c].sum() for u in uids]) for c in columns}
-    negative = {c: np.array([np.clip(detections[u][c], None, 0).sum() for u in uids]) for c in columns}
     s = sum(total.values())
-    p = -np.abs(np.prod([negative[c] for c in columns], axis=0))
+    a, b = columns
+    p = np.array([joint_evidence(detections[u][a], detections[u][b], h) for u in uids])
     key = np.where(p < 0, p + min(s.min(), 0) - 1, s)   # shift tier 1 below every sum
     return pd.DataFrame({"sum": s, "joint": p, "tier": np.where(p < 0, 1, 2), "key": key}, index=uids)
 

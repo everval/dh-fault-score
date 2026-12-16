@@ -25,8 +25,10 @@ Steps (as in the paper; implemented in the dhfault package)
    the direction of the change (a fall in delta_t or a rise in flow is
    unfavourable, negative).
 3. dhfault.rank_windows: windows with unfavourable evidence in both
-   channels form tier 1, ranked by the joint evidence P_h; the rest follow
-   in tier 2, ranked by the summed score S_h.
+   channels form tier 1, ranked by the joint evidence P_h, which weights
+   each pair of unfavourable delta_t and flow changes by
+   exp(-|days apart| / 7); the rest follow in tier 2, ranked by the summed
+   score S_h.
 
 Output (results/)
 -----------------
